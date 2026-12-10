@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wisecow
+  labels:
+    app.kubernetes.io/name: wisecow
+    # Kubernetes "Pod Security Standards": refuse pods that are not hardened
+    pod-security.kubernetes.io/enforce: restricted

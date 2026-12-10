@@ -1,0 +1,18 @@
+# Keep the build context small and avoid leaking files into the image
+.git
+.github
+.gitignore
+.dockerignore
+kubernetes/
+scripts/
+docs/
+*.md
+*.log
+logs/
+*.pem
+*.key
+*.crt
+.env
+.env.*
+**/secret*.yaml
+response

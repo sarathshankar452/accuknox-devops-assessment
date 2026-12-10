@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: wisecow
+  namespace: wisecow
+  labels:
+    app.kubernetes.io/name: wisecow
+spec:
+  type: ClusterIP          # reachable inside the cluster; the Ingress exposes it outside
+  selector:
+    app.kubernetes.io/name: wisecow
+  ports:
+    - name: http
+      port: 80             # port other things use to reach the Service
+      targetPort: http     # the container port named "http" (4499)

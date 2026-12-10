@@ -1,0 +1,92 @@
+name: Kubernetes Deploy
+
+# Runs automatically after "Docker Build and Push" succeeds on main.
+# Can also be started by hand from the Actions tab (it then deploys the latest main commit).
+on:
+  workflow_run:
+    workflows: ["Docker Build and Push"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubernetes-deploy
+  cancel-in-progress: false   # never interrupt a deployment half way
+
+env:
+  NAMESPACE: wisecow
+  DEPLOYMENT: wisecow
+
+jobs:
+  deploy:
+    # Only deploy if the image build succeeded (or if someone started it manually).
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout the exact commit that was built
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Work out the image tag
+        id: vars
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          set -euo pipefail
+          [ -n "$DOCKERHUB_USERNAME" ] || { echo "::error::Secret DOCKERHUB_USERNAME is not set"; exit 1; }
+          [ -n "$KUBE_CONFIG_B64" ]    || { echo "::error::Secret KUBE_CONFIG is not set"; exit 1; }
+          sha="${{ github.event.workflow_run.head_sha || github.sha }}"
+          echo "image=${DOCKERHUB_USERNAME}/wisecow:${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure cluster access
+        env:
+          KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.kube"
+          echo "$KUBE_CONFIG_B64" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl version --client
+          kubectl cluster-info
+          kubectl get nodes
+
+      - name: Apply manifests with the new image tag
+        run: |
+          set -euo pipefail
+          mkdir -p rendered
+          cp kubernetes/*.yaml rendered/
+          # Replace the placeholder image with the exact image built for this commit
+          sed -i "s#DOCKERHUB_USERNAME/wisecow:latest#${{ steps.vars.outputs.image }}#" rendered/deployment.yaml
+          grep -n "image:" rendered/deployment.yaml
+          kubectl apply -f rendered/namespace.yaml
+          kubectl apply -f rendered/configmap.yaml
+          kubectl apply -f rendered/service.yaml
+          kubectl apply -f rendered/deployment.yaml
+          kubectl apply -f rendered/ingress.yaml
+
+      - name: Wait for the rollout to finish
+        run: |
+          set -euo pipefail
+          if ! kubectl rollout status deployment/${DEPLOYMENT} -n ${NAMESPACE} --timeout=180s; then
+            echo "::error::Rollout failed. Diagnostics follow, then rolling back."
+            kubectl get pods -n ${NAMESPACE} -o wide || true
+            kubectl describe deployment/${DEPLOYMENT} -n ${NAMESPACE} || true
+            kubectl logs -n ${NAMESPACE} -l app.kubernetes.io/name=wisecow --tail=50 || true
+            kubectl rollout undo deployment/${DEPLOYMENT} -n ${NAMESPACE} || true
+            exit 1
+          fi
+
+      - name: Show final state
+        run: |
+          kubectl get deploy,pods,svc,ingress -n ${NAMESPACE}
+          kubectl get deployment ${DEPLOYMENT} -n ${NAMESPACE} -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'

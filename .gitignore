@@ -1,0 +1,15 @@
+# Never commit secrets or certificates
+*.pem
+*.key
+*.crt
+*.csr
+.env
+.env.*
+kubeconfig*
+**/secret.yaml
+**/secrets.yaml
+
+# Runtime output
+*.log
+logs/
+response

@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wisecow-config
+  namespace: wisecow
+  labels:
+    app.kubernetes.io/name: wisecow
+data:
+  # Port that wisecow.sh listens on (read from the SRVPORT environment variable)
+  SRVPORT: "4499"

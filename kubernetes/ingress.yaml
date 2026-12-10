@@ -1,0 +1,30 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wisecow
+  namespace: wisecow
+  labels:
+    app.kubernetes.io/name: wisecow
+  annotations:
+    # cert-manager sees this annotation, requests a certificate from the issuer,
+    # and stores it in the Secret named under spec.tls.secretName.
+    # Use "letsencrypt-staging" first (no rate limits), then switch to "letsencrypt-prod".
+    # For a purely local test use "selfsigned-issuer" (see cluster-issuer.yaml).
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+spec:
+  ingressClassName: traefik   # k3s ships Traefik; change if you use another controller
+  tls:
+    - hosts:
+        - wisecow.example.com        # CHANGE to your real domain
+      secretName: wisecow-tls        # created automatically by cert-manager
+  rules:
+    - host: wisecow.example.com      # CHANGE to your real domain
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wisecow
+                port:
+                  number: 80
