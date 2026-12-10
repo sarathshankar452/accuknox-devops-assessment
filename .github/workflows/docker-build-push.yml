@@ -1,3 +1,4 @@
+
 name: Docker Build and Push
 
 on:
@@ -7,11 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Least privilege: the workflow can only read the repository contents.
 permissions:
   contents: read
 
-# If a newer commit arrives, cancel the older run for the same branch/PR.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -28,56 +27,85 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      - name: Check that the required secrets exist (push events only)
+      - name: Check Docker Hub secrets
         if: github.event_name == 'push'
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          missing=0
-          for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
-            if [ -z "${!name}" ]; then
-              echo "::error::GitHub secret $name is not set (Settings > Secrets and variables > Actions)."
-              missing=1
-            fi
-          done
-          exit $missing
+          set -euo pipefail
+
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "::error::DOCKERHUB_USERNAME secret is missing"
+            exit 1
+          fi
+
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::DOCKERHUB_TOKEN secret is missing"
+            exit 1
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Build the image on the runner (no push) so we can test it first.
       - name: Build image for testing
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
           push: false
-          tags: ${{ env.IMAGE_NAME }}:ci-test
+          tags: wisecow:ci-test
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Smoke test the container
+        shell: bash
         run: |
           set -euo pipefail
-          docker run -d --name wisecow-test -p 4499:4499 "$IMAGE_NAME:ci-test"
+
+          docker run -d \
+            --name wisecow-test \
+            -p 4499:4499 \
+            wisecow:ci-test
+
+          cleanup() {
+            docker logs wisecow-test || true
+            docker rm -f wisecow-test || true
+          }
+
+          trap cleanup EXIT
+
           ok=0
+
           for i in $(seq 1 15); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://localhost:4499/ || true)
-            echo "attempt $i: HTTP $code"
-            if [ "$code" = "200" ]; then ok=1; break; fi
+            echo "Health check attempt $i"
+
+            code=$(curl -sS \
+              -o /dev/null \
+              -w '%{http_code}' \
+              --connect-timeout 5 \
+              --max-time 5 \
+              http://127.0.0.1:4499/ || true)
+
+            echo "HTTP status: $code"
+
+            if [ "$code" = "200" ]; then
+              ok=1
+              echo "Wisecow container is responding!"
+              break
+            fi
+
             sleep 2
           done
+
           if [ "$ok" != "1" ]; then
-            echo "::error::Smoke test failed. Container logs:"
+            echo "::error::Smoke test failed"
             docker logs wisecow-test || true
             exit 1
           fi
-          curl -s --max-time 5 http://localhost:4499/
-          docker rm -f wisecow-test
 
-      # Everything below runs only for pushes to main, never for pull requests
-      # (pull requests from forks cannot read secrets anyway).
+          echo "Smoke test completed successfully!"
+
       - name: Log in to Docker Hub
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
@@ -90,7 +118,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/wisecow
           tags: |
             type=raw,value=latest
             type=sha,format=long,prefix=
@@ -108,5 +136,6 @@ jobs:
       - name: Print pushed tags
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
-          echo "Pushed tags:"
+          echo "Successfully pushed Docker images:"
           echo "${{ steps.meta.outputs.tags }}"
+
